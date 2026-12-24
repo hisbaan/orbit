@@ -35,7 +35,8 @@ data class AppSettings(
     val baseUrl: String = DEFAULT_BASE_URL,
     val apiKey: String = "",
     val model: String = "",
-    /** Sent as `reasoning_effort`; null leaves it to the provider. */
+    val useResponses: Boolean = false,
+    /** Null leaves the reasoning effort to the provider. */
     val reasoningEffort: String? = null,
     /** Preferred music app for play_music; null lets the system choose. */
     val musicPackage: String? = null,
@@ -143,6 +144,7 @@ class SettingsRepository(
     private object Keys {
         val baseUrl = stringPreferencesKey("base_url")
         val model = stringPreferencesKey("model")
+        val useResponses = booleanPreferencesKey("use_responses")
         val reasoningEffort = stringPreferencesKey("reasoning_effort")
         val musicPackage = stringPreferencesKey("music_package")
         val triggerRunsHailTest = booleanPreferencesKey("trigger_runs_hail_test")
@@ -206,6 +208,7 @@ class SettingsRepository(
             prefs[Keys.model] = new.model.trim()
             prefs[Keys.triggerRunsHailTest] = new.triggerRunsHailTest
             prefs[Keys.savedPlaylists] = SavedPlaylists.encode(new.savedPlaylists)
+            prefs[Keys.useResponses] = new.useResponses
             if (new.reasoningEffort != null) prefs[Keys.reasoningEffort] = new.reasoningEffort else prefs.remove(Keys.reasoningEffort)
             if (new.musicPackage != null) prefs[Keys.musicPackage] = new.musicPackage else prefs.remove(Keys.musicPackage)
             prefs[Keys.homeAssistantUrl] = new.homeAssistantUrl.trim()
@@ -252,6 +255,7 @@ class SettingsRepository(
             baseUrl = plain[Keys.baseUrl] ?: AppSettings.DEFAULT_BASE_URL,
             apiKey = values[Secret.API_KEY].orEmpty(),
             model = plain[Keys.model].orEmpty(),
+            useResponses = plain[Keys.useResponses] ?: false,
             reasoningEffort = plain[Keys.reasoningEffort],
             musicPackage = plain[Keys.musicPackage],
             triggerRunsHailTest = plain[Keys.triggerRunsHailTest] ?: false,

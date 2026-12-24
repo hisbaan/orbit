@@ -7,7 +7,11 @@ sealed interface ChatMessage {
     data class System(val content: String) : ChatMessage
     /** [images] go to vision-capable models alongside the text (e.g. a screenshot). */
     data class User(val content: String, val images: List<ChatImage> = emptyList()) : ChatMessage
-    data class Assistant(val content: String?, val toolCalls: List<ToolCall> = emptyList()) : ChatMessage
+    data class Assistant(
+        val content: String?,
+        val toolCalls: List<ToolCall> = emptyList(),
+        val continuation: List<JsonObject> = emptyList(),
+    ) : ChatMessage
     data class ToolResult(val toolCallId: String, val content: String) : ChatMessage
 }
 
@@ -31,6 +35,8 @@ data class ChatResponse(
     val text: String,
     val toolCalls: List<ToolCall>,
     val finishReason: String?,
+    /** Provider output items for stateless tool continuations within this turn only. */
+    val continuation: List<JsonObject> = emptyList(),
 )
 
 interface ChatTransport {

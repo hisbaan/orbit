@@ -1,17 +1,11 @@
 package com.hisbaan.orbit.providers
 
 import io.ktor.client.HttpClient
-import io.ktor.client.request.get
-import io.ktor.client.request.header
-import io.ktor.client.request.preparePost
-import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
-import io.ktor.http.content.TextContent
 import io.ktor.http.contentType
-import io.ktor.http.isSuccess
 import io.ktor.utils.io.readLine
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -21,7 +15,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
@@ -34,20 +27,14 @@ import kotlinx.serialization.json.put
  */
 class OpenAiChatCompletions(
     baseUrl: String,
-    private val credential: Credential,
-    private val client: HttpClient,
+    credential: Credential,
+    client: HttpClient,
     private val reasoningEffort: String? = null,
 ) : ChatTransport {
-    private val baseUrl = baseUrl.trimEnd('/')
+    private val http = OpenAiHttp(baseUrl, credential, client)
 
-    override suspend fun complete(request: ChatRequest, onTextDelta: (String) -> Unit): ChatResponse {
-        val body = encodeRequest(request, reasoningEffort)
-        return client.preparePost("$baseUrl/chat/completions") {
-            credential.headers().forEach { (k, v) -> header(k, v) }
-            header("Accept", "text/event-stream")
-            setBody(TextContent(body.toString(), ContentType.Application.Json))
-        }.execute { response ->
-            if (!response.status.isSuccess()) throw errorFrom(response)
+    override suspend fun complete(request: ChatRequest, onTextDelta: (String) -> Unit): ChatResponse =
+        http.post("chat/completions", encodeRequest(request, reasoningEffort)) { response ->
             // Some compatible servers ignore `stream` and answer with plain JSON.
             if (response.contentType()?.match(ContentType.Application.Json) == true) {
                 decodeFull(json.parseToJsonElement(response.bodyAsText()).jsonObject, onTextDelta)
@@ -55,16 +42,8 @@ class OpenAiChatCompletions(
                 decodeStream(response, onTextDelta)
             }
         }
-    }
 
-    override suspend fun listModels(): List<String> {
-        val response = client.get("$baseUrl/models") {
-            credential.headers().forEach { (k, v) -> header(k, v) }
-        }
-        if (!response.status.isSuccess()) throw errorFrom(response)
-        val root = json.parseToJsonElement(response.bodyAsText()).jsonObject
-        return root.array("data").mapNotNull { (it as? JsonObject)?.string("id") }.sorted()
-    }
+    override suspend fun listModels() = http.listModels()
 
     private suspend fun decodeStream(response: HttpResponse, onTextDelta: (String) -> Unit): ChatResponse {
         val text = StringBuilder()
@@ -78,7 +57,7 @@ class OpenAiChatCompletions(
             if (data == "[DONE]") break
             if (data.isEmpty()) continue
             val chunk = json.parseToJsonElement(data).jsonObject
-            chunk.obj("error")?.let { throw ProviderException(errorMessage(it)) }
+            chunk.obj("error")?.let { throw ProviderException(it.string("message") ?: it.toString()) }
             val choice = chunk.array("choices").firstOrNull() as? JsonObject ?: continue
             choice.string("finish_reason")?.let { finishReason = it }
             val delta = choice.obj("delta") ?: continue
@@ -123,16 +102,6 @@ class OpenAiChatCompletions(
         return ChatResponse(text, calls, choice.string("finish_reason"))
     }
 
-    private suspend fun errorFrom(response: HttpResponse): ProviderException {
-        val body = response.bodyAsText()
-        val message = runCatching {
-            errorMessage(json.parseToJsonElement(body).jsonObject["error"]!!.jsonObject)
-        }.getOrNull() ?: body.take(300)
-        return ProviderException("HTTP ${response.status.value}: $message", response.status.value)
-    }
-
-    private fun errorMessage(error: JsonObject): String = error.string("message") ?: error.toString()
-
     private class PartialCall {
         var id: String? = null
         val name = StringBuilder()
@@ -146,7 +115,6 @@ class OpenAiChatCompletions(
         // "tool_calls": null) or a value of another type as absent, instead of throwing.
         private fun JsonObject.obj(key: String) = get(key) as? JsonObject
         private fun JsonObject.array(key: String): List<JsonElement> = (get(key) as? JsonArray).orEmpty()
-        private fun JsonObject.string(key: String) = (get(key) as? JsonPrimitive)?.contentOrNull
 
         internal fun encodeRequest(request: ChatRequest, reasoningEffort: String? = null): JsonObject = buildJsonObject {
             put("model", request.model)

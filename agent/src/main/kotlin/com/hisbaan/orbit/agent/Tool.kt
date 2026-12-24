@@ -91,6 +91,8 @@ class PendingAction(
     val description: String,
     /** Security-sensitive (unlocking a door): the yes only counts on an unlocked phone. */
     val needsUnlock: Boolean = false,
+    /** When present, speak this exact question instead of asking the model to paraphrase it. */
+    val question: String? = null,
     val run: suspend () -> ToolOutcome,
 )
 

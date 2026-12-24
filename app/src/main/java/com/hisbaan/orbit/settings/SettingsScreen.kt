@@ -62,10 +62,19 @@ fun SettingsScreen(
         }
 
         Section("Provider") {
-            Text(
-                "Any OpenAI-compatible Chat Completions endpoint with tool calling.",
-                style = MaterialTheme.typography.bodySmall,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Use Responses API")
+                    Text(
+                        if (draft.useResponses) "Requires a provider that supports /responses."
+                        else "Using Chat Completions.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Switch(checked = draft.useResponses, onCheckedChange = { enabled ->
+                    vm.edit { it.copy(useResponses = enabled) }
+                })
+            }
             OutlinedTextField(
                 value = draft.baseUrl,
                 onValueChange = { v -> vm.edit { it.copy(baseUrl = v) } },
@@ -112,7 +121,8 @@ fun SettingsScreen(
                 Column(Modifier.weight(1f)) {
                     Text("Reasoning effort")
                     Text(
-                        "\"none\" is fastest. Some OpenAI models require it for tool use on this endpoint.",
+                        if (draft.useResponses) "Higher effort can delay the reply."
+                        else "\"none\" is fastest. Some OpenAI models require it for tool use on this endpoint.",
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }

@@ -118,6 +118,7 @@ class OrbitApp : Application() {
     }
 
     val tools by lazy {
+        val notifications = NotificationsTool(this)
         listOf(
             MediaControlTool(this, mediaSessions),
             MediaInfoTool(mediaSessions),
@@ -138,7 +139,8 @@ class OrbitApp : Application() {
             ShowInfoCardTool(),
             // Read synchronously like Home Assistant: tool lists are built before each model call.
             WebSearchTool { settings.latest.value?.let(::searchProvider) },
-            NotificationsTool(this),
+            notifications,
+            notifications.replyTool,
             ReadScreenTool(this),
             CallContactTool(this),
             OpenAppTool(this),

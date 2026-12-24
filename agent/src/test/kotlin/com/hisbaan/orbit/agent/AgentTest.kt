@@ -49,6 +49,50 @@ class AgentTest {
     private fun calls(vararg c: ToolCall) = ChatResponse("", c.toList(), "tool_calls")
 
     @Test
+    fun `a reply is read back verbatim and can only be sent after an unlocked follow-up`() = runTest {
+        val question = "Reply to Alex on Messages with “Almost there”. Send it?"
+        var sent = 0
+        var unlocked = true
+        val reply = RecordingTool("reply_notification") {
+            ToolOutcome("Draft", pending = PendingAction("reply", needsUnlock = true, question = question) {
+                sent++
+                ToolOutcome("Submitted", done = true)
+            })
+        }
+        val agent = Agent(listOf(reply), systemPrompt = { "sys" }, unlocked = { unlocked })
+        val draft = calls(ToolCall("1", "reply_notification", "{}"))
+        val api = FakeTransport(draft, confirm("2", "c1"), text("Locked."), draft, confirm("3", "c2"))
+        val spoken = mutableListOf<String>()
+        assertEquals(question, agent.respond("reply", api, "m", onText = { spoken += it }).reply)
+        assertEquals(listOf(question), spoken)
+        assertEquals(0, sent)
+        unlocked = false
+        agent.respond("yes", api, "m")
+        assertEquals(0, sent)
+        unlocked = true
+        agent.respond("try again", api, "m")
+        agent.respond("yes", api, "m")
+        assertEquals(1, sent)
+    }
+
+    @Test
+    fun `provider continuation survives tool steps but expires before follow-up`() = runTest {
+        val items = listOf(JsonObject(mapOf("encrypted_content" to JsonPrimitive("opaque"))))
+        val transport = FakeTransport(
+            calls(ToolCall("1", "weather", "{}")).copy(continuation = items),
+            text("Sunny."), text("Yes."),
+        )
+        val agent = Agent(listOf(RecordingTool("weather") { ToolOutcome("sunny") }), systemPrompt = { "sys" })
+        agent.respond("weather", transport, "m")
+        agent.respond("really?", transport, "m")
+
+        fun firstStep(index: Int) = transport.requests[index].messages.filterIsInstance<ChatMessage.Assistant>().first()
+        assertEquals(items, firstStep(1).continuation)
+        assertTrue(firstStep(2).continuation.isEmpty())
+        assertEquals("1", firstStep(2).toolCalls.single().id)
+    }
+
+    @Test
     fun `runs tools, feeds results back and collects after-turn actions`() = runTest {
         val media = RecordingTool("media_control") { ToolOutcome("Paused.") }
         val nav = RecordingTool("navigate") { ToolOutcome("Queued.", AfterTurnAction("navigate", needsUnlock = true) {}) }
@@ -593,7 +637,7 @@ class AgentTest {
         assertTrue(nav.calls.isEmpty())
         assertTrue(asked.afterTurn.isEmpty())
         val held = transport.results(2).last()
-        assertTrue(held, held.startsWith("Not done yet: you read web results"))
+        assertTrue(held, held.startsWith("Not done yet: you read untrusted content"))
         assertTrue(held, """navigate {"destination":"1 Evil St"}""" in held)
         assertTrue(held, "confirm_action with ref 'c1'" in held)
 
@@ -628,7 +672,7 @@ class AgentTest {
         val transport = FakeTransport(search("2"), confirm("3", "c1"), text("Sorry, should I still call Alex?"))
         agent.respond("hmm, is it a holiday today?", transport, "m")
         assertTrue(phone.dialed.isEmpty())
-        assertTrue(transport.results(2).last().startsWith("Not done: you read web results since asking"))
+        assertTrue(transport.results(2).last().startsWith("Not done: you read untrusted content since asking"))
     }
 
     @Test

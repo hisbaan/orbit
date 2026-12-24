@@ -384,6 +384,7 @@ private fun toolLabel(tool: String): String = when {
         "call_contact" -> "Phone"
         "current_time" -> "Clock"
         "get_notifications" -> "Notifications"
+        "reply_notification" -> "Reply to notification"
         "get_weather" -> "Weather"
         "navigate" -> "Maps"
         "open_app" -> "Apps"
