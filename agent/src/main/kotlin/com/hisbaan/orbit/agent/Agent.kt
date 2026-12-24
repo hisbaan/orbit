@@ -117,6 +117,7 @@ class Agent(
         onText: (String) -> Unit = {},
         onDiscardText: () -> Unit = {},
         onCard: (Card) -> Unit = {},
+        onTiming: (String) -> Unit = {},
     ): AgentResult {
         if (history.isNotEmpty() && clock() - lastTurnEndedAt > historyTtlMs) {
             EventLog.log("agent", "History expired; starting a new conversation")
@@ -141,13 +142,24 @@ class Agent(
                     messages = listOf(ChatMessage.System(prompt)) + history,
                     tools = tools.filter { it.available }.map(::specFor),
                 )
+                val index = step + 1
                 val started = clock()
+                onTiming("model_start step=$index")
+                var firstText = true
                 val response = try {
-                    transport.complete(request, onText)
+                    transport.complete(request) { delta ->
+                        if (firstText && delta.isNotEmpty()) {
+                            firstText = false
+                            onTiming("first_text step=$index ms=${clock() - started}")
+                        }
+                        onText(delta)
+                    }
                 } catch (e: Throwable) {
+                    onTiming("model_aborted step=$index ms=${clock() - started}")
                     if (e !is CancellationException) trace(AgentEvent.ModelFailed(step + 1, model, describe(e), clock() - started))
                     throw e
                 }
+                onTiming("model_done step=$index ms=${clock() - started} calls=${response.toolCalls.size}")
                 EventLog.log(
                     "agent",
                     "Step ${step + 1}: finish=${response.finishReason} text=${response.text.length} chars " +
@@ -182,7 +194,10 @@ class Agent(
                     onToolCall(call)
                     calls += call
                     if (toolsByName[call.name]?.untrustedResult == true) untrusted += call.id
+                    val toolStart = clock()
                     val (outcome, modelSays) = runTool(call, guarded, response.toolCalls.size > 1)
+                    val name = toolsByName[call.name]?.spec?.name ?: "unknown"
+                    onTiming("tool_done step=$index name=$name ms=${clock() - toolStart}")
                     outcome.afterTurn?.let(afterTurn::add)
                     outcome.cards.forEach(onCard)
                     allDone = allDone && outcome.done

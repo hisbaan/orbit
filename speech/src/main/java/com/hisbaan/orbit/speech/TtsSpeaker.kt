@@ -32,27 +32,31 @@ class TtsSpeaker(context: Context) {
      * overlapped (a turn's reply speaker waits from the start of the turn; an unlock prompt
      * speaks meanwhile), and the first caller's utterances never heard they were done.
      */
-    private val pending = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
+    private class Utterance(val done: CompletableDeferred<Boolean>, val started: (() -> Unit)?)
+    private val pending = ConcurrentHashMap<String, Utterance>()
 
     init {
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(utteranceId: String) = Unit
+            override fun onStart(utteranceId: String) {
+                // Android's playback-start callback, before any Bluetooth output latency.
+                pending[utteranceId]?.started?.invoke()
+            }
             override fun onDone(utteranceId: String) {
-                pending.remove(utteranceId)?.complete(true)
+                pending.remove(utteranceId)?.done?.complete(true)
             }
 
             override fun onStop(utteranceId: String, interrupted: Boolean) {
-                pending.remove(utteranceId)?.complete(false)
+                pending.remove(utteranceId)?.done?.complete(false)
             }
 
             @Deprecated("Deprecated in Java")
             override fun onError(utteranceId: String) {
-                pending.remove(utteranceId)?.complete(false)
+                pending.remove(utteranceId)?.done?.complete(false)
             }
 
             override fun onError(utteranceId: String, errorCode: Int) {
                 EventLog.log("tts", "Utterance error $errorCode")
-                pending.remove(utteranceId)?.complete(false)
+                pending.remove(utteranceId)?.done?.complete(false)
             }
         })
     }
@@ -72,7 +76,11 @@ class TtsSpeaker(context: Context) {
      * exists. Returns once the channel is closed and everything queued has been spoken; false
      * if any utterance failed. Cancelling stops speech immediately.
      */
-    suspend fun speakAll(sentences: ReceiveChannel<String>, usage: PlaybackUsage): Boolean {
+    suspend fun speakAll(
+        sentences: ReceiveChannel<String>,
+        usage: PlaybackUsage,
+        onFirstStart: (() -> Unit)? = null,
+    ): Boolean {
         if (!ready.await()) return false
         tts.setAudioAttributes(usage.speechAttributes())
         applyVoice()
@@ -82,7 +90,7 @@ class TtsSpeaker(context: Context) {
             for (sentence in sentences) {
                 val id = UUID.randomUUID().toString()
                 val done = CompletableDeferred<Boolean>()
-                pending[id] = done
+                pending[id] = Utterance(done, if (queued.isEmpty()) onFirstStart else null)
                 ids += id
                 // The first utterance flushes anything left over from an earlier turn.
                 val mode = if (queued.isEmpty()) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD

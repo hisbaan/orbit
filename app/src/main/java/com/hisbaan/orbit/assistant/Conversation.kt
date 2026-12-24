@@ -109,6 +109,7 @@ class Conversation(
     ) {
         var followUp = false
         repeat(MAX_EXCHANGES) { exchange ->
+            log("Timing exchange index=${exchange + 1}")
             val text = if (exchange == 0 && typed != null) {
                 record(HistoryEvent.Heard(typed, typed = true))
                 typed
@@ -183,7 +184,7 @@ class Conversation(
         fun enqueue(sentence: String) {
             if (interrupted || voice == null) return
             if (state.value.phase != Phase.SPEAKING) {
-                log("First sentence ready")
+                log("Timing sentence_ready")
                 state.update { it.copy(phase = Phase.SPEAKING) }
                 interruptible = true
             }
@@ -196,6 +197,7 @@ class Conversation(
                     text,
                     transport,
                     model,
+                    onTiming = { log("Timing $it") },
                     onToolCall = { call -> state.update { it.copy(actions = it.actions + call.name) } },
                     onText = { delta ->
                         shown.append(delta)

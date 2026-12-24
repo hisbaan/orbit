@@ -93,6 +93,7 @@ class Assistant(
     private val agent = Agent(
         tools,
         systemPrompt = { SystemPrompt.build() },
+        clock = SystemClock::elapsedRealtime,
         unlocked = { ensureUnlocked(midTurn = true) },
         trace = history::agentEvent,
     )
@@ -160,7 +161,7 @@ class Assistant(
             }
             return
         }
-        turn = scope.launch { recorded(if (text != null) "$source (typed)" else source) { runTurn(source, device, text) } }
+        turn = scope.launch { recorded(if (text != null) "$source (typed)" else source) { runTurn(source, device, text, now) } }
     }
 
     fun cancel() {
@@ -199,8 +200,9 @@ class Assistant(
         if (_state.value.phase in setOf(Phase.STARTING, Phase.LISTENING)) turn?.cancel()
     }
 
-    private suspend fun runTurn(source: String, device: BluetoothDevice?, typed: String?) {
-        val step = stepLog()
+    private suspend fun runTurn(source: String, device: BluetoothDevice?, typed: String?, triggeredAt: Long) {
+        val step = stepLog(triggeredAt)
+        step("Timing trigger input=${if (typed == null) "voice" else "debug"}")
         step("Start: trigger=$source device=${device?.address ?: "?"}")
         _state.value = AssistantState(phase = Phase.STARTING)
 
@@ -232,6 +234,7 @@ class Assistant(
 
     private suspend fun runTextTurn(text: String) {
         val step = stepLog()
+        step("Timing trigger input=typed")
         step("Start: typed")
         _state.value = AssistantState(phase = Phase.THINKING, transcript = text)
         val afterTurn = try {
@@ -269,8 +272,7 @@ class Assistant(
     }
 
     /** A turn's step log: each line stamped with the time since the turn started. */
-    private fun stepLog(): (String) -> Unit {
-        val t0 = SystemClock.elapsedRealtime()
+    private fun stepLog(t0: Long = SystemClock.elapsedRealtime()): (String) -> Unit {
         return { EventLog.log("turn", "+${SystemClock.elapsedRealtime() - t0}ms $it") }
     }
 

@@ -69,6 +69,7 @@ class TurnAudio(
         val acquired = router.acquire(RouteStrategy.AUTO, setCommunicationMode = false, preferredDevice = device)
         route = acquired
         usage = if (acquired.isBluetooth) PlaybackUsage.VOICE_COMMUNICATION else PlaybackUsage.ASSISTANT
+        log("Timing route bluetooth=${acquired.isBluetooth}")
         log("Route: ${acquired.summary()}")
         sounds = soundsFor(acquired.hfpDevice ?: device)
         log("Listening sounds: ${sounds.label}")
@@ -107,13 +108,18 @@ class TurnAudio(
     override suspend fun listen(onPartial: (String) -> Unit): Heard {
         if (captureEnded.get()) return Heard.MicUnavailable
         PcmPlayer.play(Earcons.listening(sounds, MicCapture.SAMPLE_RATE), MicCapture.SAMPLE_RATE, usage)
+        log("Timing listen")
         val audio = Channel<ShortArray>(capacity = 500)
         val finished = CompletableDeferred<Unit>().also(finish::set)
         gate.startListen()
         listener.set(audio)
         val result = try {
-            stt.listen(audio, MicCapture.SAMPLE_RATE, language = null, onPartial = onPartial, finish = finished)
+            stt.listen(
+                audio, MicCapture.SAMPLE_RATE, language = null, onPartial = onPartial, finish = finished,
+                onTiming = { log("Timing $it") },
+            )
         } finally {
+            log("Timing recognition_done")
             finish.set(null)
             listener.set(null)
             audio.close()
@@ -136,7 +142,7 @@ class TurnAudio(
     }
 
     override suspend fun sayAll(sentences: ReceiveChannel<String>) {
-        tts.speakAll(sentences, usage)
+        tts.speakAll(sentences, usage) { log("Timing playback_start") }
     }
 
     /** Logs when the headset drops the HFP audio link mid-turn, e.g. its button ending voice recognition. Polls; run it off Main. */

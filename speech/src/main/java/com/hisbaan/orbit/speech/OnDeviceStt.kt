@@ -56,6 +56,7 @@ class OnDeviceStt(context: Context) {
         onPartial: (String) -> Unit,
         finish: Deferred<Unit>? = null,
         timeoutMs: Long = 20_000,
+        onTiming: (String) -> Unit = {},
     ): Result = withContext(Dispatchers.Main) {
         if (!isAvailable) return@withContext Result.Failed("On-device speech recognition isn't available on this phone.")
 
@@ -94,6 +95,7 @@ class OnDeviceStt(context: Context) {
                  */
                 fun endInput(reason: String) {
                     if (!inputDone.compareAndSet(false, true)) return
+                    onTiming("input_closed")
                     EventLog.log("stt", "Ending input: $reason")
                     launch {
                         if (pipe != null) delay(FINALIZE_GRACE_MS)
@@ -102,18 +104,23 @@ class OnDeviceStt(context: Context) {
                 }
 
                 recognizer.setRecognitionListener(object : RecognitionListener {
-                    override fun onReadyForSpeech(params: Bundle?) = EventLog.log("stt", "Ready for speech")
+                    override fun onReadyForSpeech(params: Bundle?) {
+                        onTiming("recognizer_ready")
+                        EventLog.log("stt", "Ready for speech")
+                    }
                     override fun onRmsChanged(rmsdB: Float) = Unit
                     override fun onBufferReceived(buffer: ByteArray?) = Unit
                     override fun onEvent(eventType: Int, params: Bundle?) = Unit
 
                     override fun onBeginningOfSpeech() {
+                        onTiming("speech_start")
                         EventLog.log("stt", "Speech started")
                         inSpeech = true
                     }
 
                     // Fires on short pauses between words too; only a longer silence ends the turn.
                     override fun onEndOfSpeech() {
+                        onTiming("speech_end")
                         EventLog.log("stt", "Speech ended")
                         inSpeech = false
                         speechEndedAt = SystemClock.elapsedRealtime()
@@ -126,6 +133,7 @@ class OnDeviceStt(context: Context) {
                             if (segmentDone) utterance.segmentDone(words) else utterance.partial(words)
                             utterance.text
                         }?.let {
+                            if (lastPartial == null) onTiming("first_partial")
                             if (it != lastPartial) wordsChangedAt = SystemClock.elapsedRealtime()
                             // Logged when earlier words change, not on every new word: shows the
                             // recognizer starting over (another voice replacing the user's).
@@ -187,6 +195,7 @@ class OnDeviceStt(context: Context) {
                     finish.await()
                     val heard = lastPartial
                     if (heard == null) return@launch endInput("finished by the user before any words")
+                    onTiming("manual_stop")
                     EventLog.log("stt", "Finished by the user: ${EventLog.content("\"$heard\"")}")
                     inputDone.set(true)
                     result.complete(Result.Text(heard))

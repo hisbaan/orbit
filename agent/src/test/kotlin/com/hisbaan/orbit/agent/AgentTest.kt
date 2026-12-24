@@ -49,6 +49,34 @@ class AgentTest {
     private fun calls(vararg c: ToolCall) = ChatResponse("", c.toList(), "tool_calls")
 
     @Test
+    fun `timings separate tool-only steps from first streamed text without logging content`() = runTest {
+        var time = 0L
+        val tool = RecordingTool("lookup") { time += 20; ToolOutcome("private result") }
+        val transport = object : ChatTransport {
+            override suspend fun listModels() = emptyList<String>()
+            override suspend fun complete(request: ChatRequest, onTextDelta: (String) -> Unit): ChatResponse {
+                time += 100
+                if (time == 100L) return calls(ToolCall("id", "lookup", "{}"))
+                onTextDelta("")
+                onTextDelta("secret")
+                time += 50
+                onTextDelta(" reply")
+                return text("secret reply")
+            }
+        }
+        val timings = mutableListOf<String>()
+        Agent(listOf(tool), systemPrompt = { "sys" }, clock = { time })
+            .respond("private request", transport, "model", onTiming = { timings += it })
+        assertEquals(
+            listOf(
+                "model_start step=1", "model_done step=1 ms=100 calls=1", "tool_done step=1 name=lookup ms=20",
+                "model_start step=2", "first_text step=2 ms=100", "model_done step=2 ms=150 calls=0",
+            ),
+            timings,
+        )
+    }
+
+    @Test
     fun `a reply is read back verbatim and can only be sent after an unlocked follow-up`() = runTest {
         val question = "Reply to Alex on Messages with “Almost there”. Send it?"
         var sent = 0
