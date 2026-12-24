@@ -3,4 +3,10 @@
 
     <!-- Voice picker: an online voice falls back to its offline twin without a validated network. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <queries>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+    </queries>
 </manifest>

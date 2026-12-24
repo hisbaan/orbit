@@ -4,6 +4,7 @@ import android.os.Build
 import android.os.Bundle
 import android.service.voice.VoiceInteractionService
 import android.service.voice.VoiceInteractionSession
+import android.speech.SpeechRecognizer
 import com.hisbaan.orbit.diagnostics.EventLog
 
 /**
@@ -19,7 +20,7 @@ class OrbitVoiceInteractionService : VoiceInteractionService() {
         // res/xml/voice_interaction_service.xml, or it strips the request flags.
         setDisabledShowContext(0)
         active = this
-        EventLog.log("assist", "VoiceInteractionService ready")
+        EventLog.log("assist", "VoiceInteractionService ready, on-device STT available=${SpeechRecognizer.isOnDeviceRecognitionAvailable(this)}")
     }
 
     override fun onLaunchVoiceAssistFromKeyguard() {
