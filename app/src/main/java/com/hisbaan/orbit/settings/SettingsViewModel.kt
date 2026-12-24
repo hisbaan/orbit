@@ -56,7 +56,6 @@ data class SettingsUiState(
     val chatGptConnected: Boolean = false,
     val chatGptBusy: Boolean = false,
     val dirty: Boolean = false,
-    val models: List<String> = emptyList(),
     val status: String? = null,
     val musicApps: List<MusicApp> = emptyList(),
     /** Set while the Home Assistant sign-in page is open. */
@@ -136,7 +135,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     fun chatGptLogin(signOut: Boolean = false) {
         if (login?.isActive == true) return
         login = viewModelScope.launch {
-            _state.update { it.copy(chatGptBusy = true, status = null, models = emptyList()) }
+            _state.update { it.copy(chatGptBusy = true, status = null) }
             try {
                 val status = if (signOut) {
                     if (chatGpt.signOut()) "Signed out."
@@ -162,24 +161,11 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun selectChatGpt(enabled: Boolean) {
-        _state.update { it.copy(models = emptyList()) }
         edit { it.copy(useChatGpt = enabled, model = "") }
     }
 
-    fun loadModels() {
-        val draft = _state.value.draft ?: return
-        _state.update { it.copy(status = "Loading models…") }
-        viewModelScope.launch {
-            try {
-                val models = draft.chatTransport(httpClient, chatGpt).listModels()
-                _state.update { it.copy(models = models, status = "${models.size} models") }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _state.update { it.copy(status = "Couldn't load models: ${e.message}") }
-            }
-        }
-    }
+    suspend fun loadModels(draft: AppSettings): List<String> =
+        draft.chatTransport(httpClient, chatGpt).listModels()
 
     // region Home Assistant
 

@@ -16,6 +16,10 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuAnchorType
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -28,6 +32,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -38,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import com.hisbaan.orbit.audio.EarconStyle
 import com.hisbaan.orbit.homeassistant.HaCredential
 import com.hisbaan.orbit.tools.CalendarAccess
+import kotlinx.coroutines.CancellationException
 
 @Composable
 fun SettingsScreen(
@@ -111,24 +117,8 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
-            var modelsOpen by remember { mutableStateOf(false) }
-            Box {
-                OutlinedTextField(
-                    value = draft.model,
-                    onValueChange = { v -> vm.edit { it.copy(model = v) } },
-                    label = { Text("Model") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                DropdownMenu(expanded = modelsOpen && state.models.isNotEmpty(), onDismissRequest = { modelsOpen = false }) {
-                    state.models.forEach { model ->
-                        DropdownMenuItem(text = { Text(model) }, onClick = {
-                            modelsOpen = false
-                            vm.edit { it.copy(model = model) }
-                        })
-                    }
-                }
-            }
+            val ready = !draft.useChatGpt || (state.chatGptConnected && !state.chatGptBusy)
+            ModelField(draft, ready, vm)
             var effortOpen by remember { mutableStateOf(false) }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -151,14 +141,7 @@ fun SettingsScreen(
                     }
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val ready = !draft.useChatGpt || (state.chatGptConnected && !state.chatGptBusy)
-                OutlinedButton(enabled = ready, onClick = {
-                    vm.loadModels()
-                    modelsOpen = true
-                }) { Text("Pick model") }
-                Button(onClick = { vm.save() }, enabled = state.dirty && ready) { Text("Save") }
-            }
+            Button(onClick = { vm.save() }, enabled = state.dirty && ready) { Text("Save") }
             state.status?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         }
 
@@ -570,4 +553,57 @@ private fun HomeAssistantSettings(draft: AppSettings, status: String?, vm: Setti
         }
     }
     status?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ModelField(draft: AppSettings, ready: Boolean, vm: SettingsViewModel) {
+    var expanded by remember(ready, draft.useChatGpt, draft.baseUrl, draft.apiKey, draft.useResponses) {
+        mutableStateOf(false)
+    }
+    fun setModel(model: String) {
+        expanded = false
+        vm.edit { it.copy(model = model) }
+    }
+
+    ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
+        OutlinedTextField(
+            value = draft.model,
+            onValueChange = ::setModel,
+            label = { Text("Model") },
+            singleLine = true,
+            trailingIcon = {
+                ExposedDropdownMenuDefaults.TrailingIcon(
+                    expanded = expanded,
+                    modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.SecondaryEditable, enabled = ready),
+                )
+            },
+            modifier = Modifier.fillMaxWidth().menuAnchor(ExposedDropdownMenuAnchorType.PrimaryEditable, enabled = ready),
+        )
+        if (expanded) {
+            val models by produceState<Result<List<String>>?>(null) {
+                value = try {
+                    Result.success(vm.loadModels(draft))
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Result.failure(e)
+                }
+            }
+            ExposedDropdownMenu(expanded = true, onDismissRequest = { expanded = false }) {
+                val options = models?.getOrNull().orEmpty()
+                if (options.isEmpty()) {
+                    val message = when {
+                        models == null -> "Loading models…"
+                        models?.isFailure == true -> "Couldn't load models: ${models?.exceptionOrNull()?.message}"
+                        else -> "No models found. Enter a model name manually."
+                    }
+                    Text(message, Modifier.padding(16.dp))
+                }
+                options.forEach { model ->
+                    DropdownMenuItem(text = { Text(model) }, onClick = { setModel(model) })
+                }
+            }
+        }
+    }
 }
