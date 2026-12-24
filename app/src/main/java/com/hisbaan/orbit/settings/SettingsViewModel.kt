@@ -53,6 +53,8 @@ data class Headset(val name: String, val address: String)
 data class SettingsUiState(
     /** Null until loaded from disk. */
     val draft: AppSettings? = null,
+    val chatGptConnected: Boolean = false,
+    val chatGptBusy: Boolean = false,
     val dirty: Boolean = false,
     val models: List<String> = emptyList(),
     val status: String? = null,
@@ -75,6 +77,7 @@ data class SettingsUiState(
 data class HaSignIn(val baseUrl: String, val authorizeUrl: String, val state: String)
 
 class SettingsViewModel(app: Application) : AndroidViewModel(app) {
+    private val chatGpt = (app as OrbitApp).chatGpt
     private val repo = (app as OrbitApp).settings
     private val httpClient = (app as OrbitApp).httpClient
     private val tts = (app as OrbitApp).tts
@@ -85,7 +88,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     val state: StateFlow<SettingsUiState> = _state.asStateFlow()
 
     init {
-        viewModelScope.launch { _state.update { it.copy(draft = repo.current()) } }
+        viewModelScope.launch { _state.update { it.copy(draft = repo.current(), chatGptConnected = chatGpt.connected()) } }
         loadHeadsets()
         loadVoices()
         loadCalendars()
@@ -126,12 +129,49 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
 
     fun removePlaylist(playlist: SavedPlaylist) = editAndSave { s -> s.copy(savedPlaylists = s.savedPlaylists - playlist) }
 
+    private var login: Job? = null
+
+    fun cancelLogin() { login?.cancel() }
+
+    fun chatGptLogin(signOut: Boolean = false) {
+        if (login?.isActive == true) return
+        login = viewModelScope.launch {
+            _state.update { it.copy(chatGptBusy = true, status = null, models = emptyList()) }
+            try {
+                val status = if (signOut) {
+                    if (chatGpt.signOut()) "Signed out."
+                    else "Signed out locally. Disconnect Orbit in ChatGPT Settings to revoke access."
+                } else {
+                    chatGpt.signIn { url ->
+                        getApplication<Application>().startActivity(
+                            Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                    }
+                    "Connected. Pick a ChatGPT model and save."
+                }
+                _state.update { it.copy(chatGptConnected = !signOut, status = status) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val message = (e as? com.hisbaan.orbit.providers.ProviderException)?.message ?: "Could not update ChatGPT sign-in."
+                _state.update { it.copy(status = message) }
+            } finally {
+                _state.update { it.copy(chatGptBusy = false) }
+            }
+        }
+    }
+
+    fun selectChatGpt(enabled: Boolean) {
+        _state.update { it.copy(models = emptyList()) }
+        edit { it.copy(useChatGpt = enabled, model = "") }
+    }
+
     fun loadModels() {
         val draft = _state.value.draft ?: return
         _state.update { it.copy(status = "Loading models…") }
         viewModelScope.launch {
             try {
-                val models = draft.chatTransport(httpClient).listModels()
+                val models = draft.chatTransport(httpClient, chatGpt).listModels()
                 _state.update { it.copy(models = models, status = "${models.size} models") }
             } catch (e: CancellationException) {
                 throw e

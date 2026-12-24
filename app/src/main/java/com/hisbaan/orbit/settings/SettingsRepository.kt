@@ -35,6 +35,7 @@ data class AppSettings(
     val baseUrl: String = DEFAULT_BASE_URL,
     val apiKey: String = "",
     val model: String = "",
+    val useChatGpt: Boolean = false,
     val useResponses: Boolean = false,
     /** Null leaves the reasoning effort to the provider. */
     val reasoningEffort: String? = null,
@@ -75,13 +76,13 @@ data class AppSettings(
      */
     val missingSecrets: Set<Secret> = emptySet(),
 ) {
-    val isProviderConfigured: Boolean get() = baseUrl.isNotBlank() && model.isNotBlank() && Secret.API_KEY !in missingSecrets
+    val isProviderConfigured: Boolean get() = model.isNotBlank() && (useChatGpt || (baseUrl.isNotBlank() && Secret.API_KEY !in missingSecrets))
 
     /** The missing secrets that matter with these settings (a weather key only for its provider). */
     val secretsToReenter: List<Secret>
         get() = missingSecrets.filter {
             when (it) {
-                Secret.API_KEY -> true
+                Secret.API_KEY -> !useChatGpt
                 Secret.HOME_ASSISTANT -> homeAssistantUrl.isNotBlank()
                 Secret.PIRATE_WEATHER_KEY -> weatherProvider == WeatherSource.PIRATE_WEATHER
                 Secret.GOOGLE_WEATHER_KEY -> weatherProvider == WeatherSource.GOOGLE
@@ -141,9 +142,17 @@ class SettingsRepository(
     constructor(context: Context, scope: CoroutineScope) :
         this(context.applicationContext.settingsStore, context.applicationContext.secretsStore, scope)
 
+    // Outside the editable settings snapshot so Save cannot overwrite a rotated refresh token.
+    private val sessionKey = stringPreferencesKey("chatgpt_session_encrypted")
+    internal suspend fun readSession() = secrets.data.first()[sessionKey]?.let(cipher::decrypt)
+    internal suspend fun writeSession(value: String) {
+        secrets.edit { it[sessionKey] = cipher.encrypt(value) }
+    }
+
     private object Keys {
         val baseUrl = stringPreferencesKey("base_url")
         val model = stringPreferencesKey("model")
+        val useChatGpt = booleanPreferencesKey("use_chatgpt")
         val useResponses = booleanPreferencesKey("use_responses")
         val reasoningEffort = stringPreferencesKey("reasoning_effort")
         val musicPackage = stringPreferencesKey("music_package")
@@ -208,6 +217,7 @@ class SettingsRepository(
             prefs[Keys.model] = new.model.trim()
             prefs[Keys.triggerRunsHailTest] = new.triggerRunsHailTest
             prefs[Keys.savedPlaylists] = SavedPlaylists.encode(new.savedPlaylists)
+            prefs[Keys.useChatGpt] = new.useChatGpt
             prefs[Keys.useResponses] = new.useResponses
             if (new.reasoningEffort != null) prefs[Keys.reasoningEffort] = new.reasoningEffort else prefs.remove(Keys.reasoningEffort)
             if (new.musicPackage != null) prefs[Keys.musicPackage] = new.musicPackage else prefs.remove(Keys.musicPackage)
@@ -255,6 +265,7 @@ class SettingsRepository(
             baseUrl = plain[Keys.baseUrl] ?: AppSettings.DEFAULT_BASE_URL,
             apiKey = values[Secret.API_KEY].orEmpty(),
             model = plain[Keys.model].orEmpty(),
+            useChatGpt = plain[Keys.useChatGpt] ?: false,
             useResponses = plain[Keys.useResponses] ?: false,
             reasoningEffort = plain[Keys.reasoningEffort],
             musicPackage = plain[Keys.musicPackage],

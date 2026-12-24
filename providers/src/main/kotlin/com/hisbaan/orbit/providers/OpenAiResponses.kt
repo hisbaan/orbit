@@ -25,6 +25,7 @@ class OpenAiResponses(
     credential: Credential,
     client: HttpClient,
     private val reasoningEffort: String? = null,
+    private val chatGptPlan: Boolean = false,
 ) : ChatTransport {
     private val http = OpenAiHttp(baseUrl, credential, client)
 
@@ -46,22 +47,32 @@ class OpenAiResponses(
         putJsonArray("include") { add(JsonPrimitive("reasoning.encrypted_content")) }
         reasoningEffort?.let { putJsonObject("reasoning") { put("effort", it) } }
         put("input", input(request.messages))
-        if (request.tools.isNotEmpty()) putJsonArray("tools") {
-            for (tool in request.tools) addJsonObject {
-                put("type", "function")
-                put("name", tool.name)
-                put("description", tool.description)
-                put("parameters", tool.parameters)
-                // Orbit's schemas allow optional arguments.
-                put("strict", false)
+        if (request.tools.isNotEmpty()) {
+            val functions = buildJsonArray {
+                for (tool in request.tools) addJsonObject {
+                    put("type", "function")
+                    put("name", tool.name)
+                    put("description", tool.description)
+                    put("parameters", tool.parameters)
+                    // Orbit's schemas allow optional arguments.
+                    put("strict", false)
+                }
             }
+            if (chatGptPlan) putJsonArray("tools") {
+                addJsonObject {
+                    put("type", "namespace")
+                    put("name", "orbit")
+                    put("description", "Orbit phone assistant tools")
+                    put("tools", functions)
+                }
+            } else put("tools", functions)
         }
     }
 
     private fun input(messages: List<ChatMessage>) = buildJsonArray {
         for (message in messages) when (message) {
             is ChatMessage.System -> addJsonObject {
-                put("role", "system")
+                put("role", if (chatGptPlan) "developer" else "system")
                 put("content", message.content)
             }
             is ChatMessage.User -> addJsonObject {
@@ -91,6 +102,7 @@ class OpenAiResponses(
                 }
                 for (call in message.toolCalls) addJsonObject {
                     put("type", "function_call")
+                    if (chatGptPlan) put("namespace", "orbit")
                     put("call_id", call.id)
                     put("name", call.name)
                     put("arguments", call.argumentsJson)

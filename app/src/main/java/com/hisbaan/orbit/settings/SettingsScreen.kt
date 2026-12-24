@@ -63,41 +63,54 @@ fun SettingsScreen(
 
         Section("Provider") {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Use Responses API")
-                    Text(
-                        if (draft.useResponses) "Requires a provider that supports /responses."
-                        else "Using Chat Completions.",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-                Switch(checked = draft.useResponses, onCheckedChange = { enabled ->
-                    vm.edit { it.copy(useResponses = enabled) }
-                })
+                Text("Use ChatGPT plan", Modifier.weight(1f))
+                Switch(checked = draft.useChatGpt, onCheckedChange = vm::selectChatGpt, enabled = !state.chatGptBusy)
             }
-            OutlinedTextField(
-                value = draft.baseUrl,
-                onValueChange = { v -> vm.edit { it.copy(baseUrl = v) } },
-                label = { Text("Base URL") },
-                singleLine = true,
-                isError = sendsKeyInTheClear(draft.baseUrl),
-                supportingText = if (sendsKeyInTheClear(draft.baseUrl)) {
-                    { Text("Not encrypted: the API key would cross the internet in the clear. Use https unless this server is on your own network.") }
-                } else {
-                    null
-                },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
-                value = draft.apiKey,
-                onValueChange = { v -> vm.edit { it.copy(apiKey = v) } },
-                label = { Text("API key") },
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                modifier = Modifier.fillMaxWidth(),
-            )
+            if (draft.useChatGpt) {
+                Text("Uses your ChatGPT plan or available credits through the Responses API.", style = MaterialTheme.typography.bodySmall)
+                when {
+                    state.chatGptBusy -> TextButton(onClick = vm::cancelLogin) { Text("Cancel") }
+                    state.chatGptConnected -> OutlinedButton(onClick = { vm.chatGptLogin(signOut = true) }) { Text("Sign out of ChatGPT") }
+                    else -> Button(onClick = { vm.chatGptLogin() }) { Text("Continue with ChatGPT") }
+                }
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Use Responses API")
+                        Text(
+                            if (draft.useResponses) "Requires a provider that supports /responses."
+                            else "Using Chat Completions.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    Switch(checked = draft.useResponses, onCheckedChange = { enabled ->
+                        vm.edit { it.copy(useResponses = enabled) }
+                    })
+                }
+                OutlinedTextField(
+                    value = draft.baseUrl,
+                    onValueChange = { v -> vm.edit { it.copy(baseUrl = v) } },
+                    label = { Text("Base URL") },
+                    singleLine = true,
+                    isError = sendsKeyInTheClear(draft.baseUrl),
+                    supportingText = if (sendsKeyInTheClear(draft.baseUrl)) {
+                        { Text("Not encrypted: the API key would cross the internet in the clear. Use https unless this server is on your own network.") }
+                    } else {
+                        null
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = draft.apiKey,
+                    onValueChange = { v -> vm.edit { it.copy(apiKey = v) } },
+                    label = { Text("API key") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
             var modelsOpen by remember { mutableStateOf(false) }
             Box {
                 OutlinedTextField(
@@ -121,7 +134,7 @@ fun SettingsScreen(
                 Column(Modifier.weight(1f)) {
                     Text("Reasoning effort")
                     Text(
-                        if (draft.useResponses) "Higher effort can delay the reply."
+                        if (draft.useChatGpt || draft.useResponses) "Higher effort can delay the reply."
                         else "\"none\" is fastest. Some OpenAI models require it for tool use on this endpoint.",
                         style = MaterialTheme.typography.bodySmall,
                     )
@@ -139,11 +152,12 @@ fun SettingsScreen(
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = {
+                val ready = !draft.useChatGpt || (state.chatGptConnected && !state.chatGptBusy)
+                OutlinedButton(enabled = ready, onClick = {
                     vm.loadModels()
                     modelsOpen = true
                 }) { Text("Pick model") }
-                Button(onClick = { vm.save() }, enabled = state.dirty) { Text("Save") }
+                Button(onClick = { vm.save() }, enabled = state.dirty && ready) { Text("Save") }
             }
             state.status?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         }

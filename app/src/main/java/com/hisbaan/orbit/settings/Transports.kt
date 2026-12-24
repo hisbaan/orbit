@@ -27,6 +27,7 @@ private fun isLocalHost(host: String): Boolean {
 }
 
 /** Shared by model discovery and assistant turns. */
-fun AppSettings.chatTransport(client: HttpClient): ChatTransport =
-    if (useResponses) OpenAiResponses(baseUrl, ApiKeyCredential(apiKey), client, reasoningEffort)
+fun AppSettings.chatTransport(client: HttpClient, chatGpt: ChatGptSession): ChatTransport =
+    if (useChatGpt) chatGpt.transport(reasoningEffort)
+    else if (useResponses) OpenAiResponses(baseUrl, ApiKeyCredential(apiKey), client, reasoningEffort)
     else OpenAiChatCompletions(baseUrl, ApiKeyCredential(apiKey), client, reasoningEffort)

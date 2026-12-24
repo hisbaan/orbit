@@ -7,6 +7,18 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import com.hisbaan.orbit.homeassistant.HaCredential
+import com.hisbaan.orbit.providers.ChatMessage
+import com.hisbaan.orbit.providers.ChatRequest
+import com.hisbaan.orbit.providers.ToolSpec
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.client.engine.mock.toByteArray
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -48,6 +60,60 @@ class SettingsRepositoryTest {
 
     private val apiKey = stringPreferencesKey("api_key_encrypted")
     private val setSecrets = stringSetPreferencesKey("set_secrets")
+
+    @Test
+    fun `plan requests refresh once and stay pinned to OpenAI even with a custom API host`() = runBlocking {
+        val repo = repository()
+        repo.writeSession(
+            """{"host":"urn:uuid:test","clientId":"app","subject":"user","tokens":{"access":"old","refresh":"rotate","id":"id","scope":"chatgpt.tokens.use.direct","expires":1}}""",
+        )
+        val draft = repo.current().copy(useChatGpt = true, baseUrl = "https://example.test", apiKey = "private")
+        var refreshes = 0
+        val engine = MockEngine { request ->
+            val body = when (request.url.toString()) {
+                "https://auth.openai.com/api/accounts/oauth/token" -> {
+                    refreshes++
+                    val form = request.body.toByteArray().decodeToString()
+                    assertTrue(form.contains("refresh_token=rotate"))
+                    assertTrue(form.contains("client_id=app"))
+                    """{"access_token":"new","refresh_token":"rotated","token_type":"Bearer","expires_in":3600}"""
+                }
+                "https://api.openai.com/v1/models" -> {
+                    assertEquals("Bearer new", request.headers["Authorization"])
+                    """{"models":[{"slug":"b","visibility":"list"},{"slug":"hidden"},{"slug":"a","visibility":"list"}]}"""
+                }
+                "https://api.openai.com/v1/responses" -> {
+                    val json = Json.parseToJsonElement(request.body.toByteArray().decodeToString()).jsonObject
+                    assertEquals("developer", json.getValue("input").jsonArray.first().jsonObject.getValue("role").jsonPrimitive.content)
+                    val ns = json.getValue("tools").jsonArray.single().jsonObject
+                    assertEquals("namespace", ns.getValue("type").jsonPrimitive.content)
+                    assertEquals("orbit", ns.getValue("name").jsonPrimitive.content)
+                    assertEquals(1, ns.getValue("tools").jsonArray.size)
+                    """data: {"type":"response.completed","response":{"status":"completed","output":[]}}"""
+                }
+                "https://auth.openai.com/.well-known/openid-configuration" ->
+                    """{"issuer":"https://auth.openai.com","revocation_endpoint":"https://auth.openai.com/revoke"}"""
+                "https://auth.openai.com/revoke" -> {
+                    assertTrue(request.body.toByteArray().decodeToString().contains("token=rotated"))
+                    ""
+                }
+                else -> error("Unexpected host or path")
+            }
+            respond(body)
+        }
+        HttpClient(engine).use { client ->
+            val session = ChatGptSession(repo, client)
+            val transport = draft.chatTransport(client, session)
+            assertEquals(listOf("b", "a"), transport.listModels())
+            repo.update { draft }
+            transport.complete(ChatRequest("b", listOf(ChatMessage.System("prompt")), listOf(ToolSpec("read", "read", JsonObject(emptyMap())))))
+            assertEquals(1, refreshes)
+            assertTrue(session.signOut())
+            assertFalse(session.connected())
+            assertFalse(repo.readSession()!!.contains("rotated"))
+            assertTrue(runCatching { transport.listModels() }.isFailure)
+        }
+    }
 
     @Test
     fun `moves secrets out of the backed-up settings`() = runBlocking {

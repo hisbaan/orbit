@@ -21,6 +21,7 @@ import com.hisbaan.orbit.history.HistoryRecorder
 import com.hisbaan.orbit.settings.AppSettings
 import com.hisbaan.orbit.settings.Secret
 import com.hisbaan.orbit.settings.SettingsRepository
+import com.hisbaan.orbit.settings.ChatGptSession
 import com.hisbaan.orbit.settings.chatTransport
 import com.hisbaan.orbit.speech.OnDeviceStt
 import com.hisbaan.orbit.speech.TtsSpeaker
@@ -54,6 +55,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 class Assistant(
     context: Context,
     private val settings: SettingsRepository,
+    private val chatGpt: ChatGptSession,
     private val httpClient: HttpClient,
     tools: List<Tool>,
     private val tts: TtsSpeaker,
@@ -213,7 +215,7 @@ class Assistant(
                     conversation.say(audio, "Orbit needs microphone permission. Open Orbit to grant it.", error = "Microphone permission missing")
                 }
                 !config.isProviderConfigured -> emptyList<AfterTurnAction>().also { conversation.say(audio, notSetUp(config)) }
-                else -> conversation.talk(audio, config.chatTransport(httpClient), config.model, typed, step)
+                else -> conversation.talk(audio, config.chatTransport(httpClient, chatGpt), config.model, typed, step)
             }
         } finally {
             withContext(NonCancellable) {
@@ -235,7 +237,7 @@ class Assistant(
         val afterTurn = try {
             val config = settings.current()
             if (config.isProviderConfigured) {
-                conversation.answer(text, config.chatTransport(httpClient), config.model, step)
+                conversation.answer(text, config.chatTransport(httpClient, chatGpt), config.model, step)
             } else {
                 emptyList<AfterTurnAction>().also { conversation.say(voice = null, notSetUp(config)) }
             }

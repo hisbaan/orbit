@@ -16,6 +16,7 @@ import com.hisbaan.orbit.homeassistant.HaCredential
 import com.hisbaan.orbit.homeassistant.HomeAssistant
 import com.hisbaan.orbit.homeassistant.HomeTools
 import com.hisbaan.orbit.settings.AppSettings
+import com.hisbaan.orbit.settings.ChatGptSession
 import com.hisbaan.orbit.settings.SettingsRepository
 import com.hisbaan.orbit.settings.SearchSource
 import com.hisbaan.orbit.settings.WeatherSource
@@ -80,6 +81,8 @@ class OrbitApp : Application() {
             }
         }
     }
+
+    val chatGpt by lazy { ChatGptSession(settings, httpClient.config { followRedirects = false }) }
 
     val mediaSessions by lazy { MediaSessions(this) }
 
@@ -181,6 +184,7 @@ class OrbitApp : Application() {
         Assistant(
             context = this,
             settings = settings,
+            chatGpt = chatGpt,
             httpClient = httpClient,
             tools = tools,
             tts = tts,

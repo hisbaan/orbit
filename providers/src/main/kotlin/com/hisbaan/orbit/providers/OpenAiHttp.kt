@@ -46,6 +46,10 @@ internal class OpenAiHttp(
         }
         if (!response.status.isSuccess()) throw errorFrom(response)
         val root = json.parseToJsonElement(response.bodyAsText()).jsonObject
+        // ChatGPT plan catalogs use visible slugs in provider preference order.
+        (root["models"] as? JsonArray)?.let { models ->
+            return models.filterIsInstance<JsonObject>().filter { it.string("visibility") == "list" }.mapNotNull { it.string("slug") }
+        }
         return (root["data"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.string("id") }.sorted()
     }
 
